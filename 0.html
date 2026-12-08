@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>دسترسی به سخت‌افزار گوشی</title>
+<style>
+  body { font-family: system-ui, sans-serif; background:#111; color:#eee; margin:0; padding:16px; }
+  h1 { font-size:18px; }
+  button { padding:10px 14px; margin:4px 0; width:100%; border:0; border-radius:8px;
+           background:#2a6df4; color:#fff; font-size:15px; }
+  button.stop { background:#c0392b; }
+  video, canvas { width:100%; border-radius:8px; background:#000; margin-top:8px; }
+  pre { background:#1c1c1c; padding:10px; border-radius:8px; overflow:auto;
+        font-size:12px; direction:ltr; text-align:left; max-height:220px; }
+  .row { display:flex; gap:8px; }
+  .row > * { flex:1; }
+</style>
+</head>
+<body>
+<h1>دسترسی به سخت‌افزار</h1>
+
+<button id="cam">دوربین پشت</button>
+<button id="camFront">دوربین جلو</button>
+<button id="shot">عکس گرفتن</button>
+<button id="mic">میکروفون + ضبط صدا</button>
+<button id="stop" class="stop">قطع همه</button>
+
+<video id="v" autoplay playsinline muted></video>
+<canvas id="c" hidden></canvas>
+<pre id="log"></pre>
+
+<div class="row">
+  <button id="geo">موقعیت</button>
+  <button id="orient">حرکت گوشی</button>
+  <button id="vib">لرزش</button>
+</div>
+<button id="batt">وضعیت باتری</button>
+<button id="net">وضعیت شبکه</button>
+<button id="clip">کلیپ‌بورد</button>
+<button id="files">انتخاب فایل</button>
+<button id="share">اشتراک‌گذاری</button>
+
+<script>
+const log = m => document.getElementById('log').textContent += m + "\n";
+const v = document.getElementById('v');
+let camStream = null, micStream = null, rec = null, chunks = [];
+
+// --- دوربین ---
+async function startCam(facing) {
+  stopAll();
+  try {
+    camStream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: facing, width: { ideal: 1280 }, height: { ideal: 720 } },
+      audio: false
+    });
+    v.srcObject = camStream;
+    const t = camStream.getVideoTracks()[0].getSettings();
+    log(`دوربین روشن: ${t.width}x${t.height}`);
+  } catch (e) { log("خطای دوربین: " + e.name); }
+}
+document.getElementById('cam').onclick = () => startCam('environment');
+document.getElementById('camFront').onclick = () => startCam('user');
+
+// --- عکس ---
+document.getElementById('shot').onclick = () => {
+  if (!camStream) return log("اول دوربین را روشن کن");
+  const c = document.getElementById('c');
+  c.width = v.videoWidth; c.height = v.videoHeight;
+  c.getContext('2d').drawImage(v, 0, 0);
+  const a = document.createElement('a');
+  a.href = c.toDataURL('image/jpeg', 0.9);
+  a.download = 'photo-' + Date.now() + '.jpg';
+  a.click();
+  log("عکس ذخیره شد");
+};
+
+// --- میکروفون و ضبط ---
+document.getElementById('mic').onclick = async () => {
+  try {
+    micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    rec = new MediaRecorder(micStream);
+    chunks = [];
+    rec.ondataavailable = e => chunks.push(e.data);
+    rec.onstop = () => {
+      const blob = new Blob(chunks, { type: rec.mimeType });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'audio-' + Date.now() + '.webm';
+      a.click();
+      log("صدا ذخیره شد");
+    };
+    rec.start();
+    log("ضبط صدا شروع شد");
+  } catch (e) { log("خطای میکروفون: " + e.name); }
+};
+
+// --- موقعیت ---
+document.getElementById('geo').onclick = () => {
+  navigator.geolocation.watchPosition(
+    p => log(`lat ${p.coords.latitude.toFixed(5)} / lon ${p.coords.longitude.toFixed(5)} / ±${p.coords.accuracy.toFixed(0)}m`),
+    e => log("خطای موقعیت: " + e.message),
+    { enableHighAccuracy: true }
+  );
+};
+
+// --- حرکت گوشی ---
+document.getElementById('orient').onclick = async () => {
+  if (typeof DeviceOrientationEvent !== 'undefined' &&
+      typeof DeviceOrientationEvent.requestPermission === 'function') {
+    const p = await DeviceOrientationEvent.requestPermission();
+    if (p !== 'granted') return log("اجازه سنسور داده نشد");
+  }
+  window.addEventListener('deviceorientation', e => {
+    log(`α ${e.alpha?.toFixed(0)} β ${e.beta?.toFixed(0)} γ ${e.gamma?.toFixed(0)}`);
+  });
+  window.addEventListener('devicemotion', e => {
+    const a = e.accelerationIncludingGravity;
+    if (a) log(`شتاب x ${a.x?.toFixed(1)} y ${a.y?.toFixed(1)} z ${a.z?.toFixed(1)}`);
+  });
+};
+
+// --- لرزش ---
+document.getElementById('vib').onclick = () => {
+  if (!navigator.vibrate) return log("لرزش پشتیبانی نمی‌شود");
+  navigator.vibrate([200, 100, 200, 100, 400]);
+  log("لرزش اجرا شد");
+};
+
+// --- باتری ---
+document.getElementById('batt').onclick = async () => {
+  if (!navigator.getBattery) return log("باتری پشتیبانی نمی‌شود");
+  const b = await navigator.getBattery();
+  const show = () => log(`شارژ ${(b.level * 100).toFixed(0)}% / ${b.charging ? 'در حال شارژ' : 'شارژ نمی‌شود'}`);
+  show();
+  b.onlevelchange = show; b.onchargingchange = show;
+};
+
+// --- شبکه ---
+document.getElementById('net').onclick = () => {
+  const c = navigator.connection;
+  log(`نوع: ${c?.effectiveType ?? '?'} / دانلود ${c?.downlink ?? '?'} Mbps / RTT ${c?.rtt ?? '?'}ms / آنلاین: ${navigator.onLine}`);
+};
+
+// --- کلیپ‌بورد ---
+document.getElementById('clip').onclick = async () => {
+  try {
+    await navigator.clipboard.writeText("متن آزمایشی " + new Date().toISOString());
+    log("متن در کلیپ‌بورد نوشته شد");
+  } catch (e) { log("خطای کلیپ‌بورد: " + e.name); }
+};
+
+// --- فایل ---
+document.getElementById('files').onclick = () => {
+  const i = document.createElement('input');
+  i.type = 'file'; i.accept = 'image/*,video/*,audio/*';
+  i.onchange = () => log("فایل انتخاب شد: " + i.files[0].name + " — " + i.files[0].size + " بایت");
+  i.click();
+};
+
+// --- اشتراک‌گذاری ---
+document.getElementById('share').onclick = async () => {
+  if (!navigator.share) return log("اشتراک‌گذاری پشتیبانی نمی‌شود");
+  try { await navigator.share({ title: 'تست', text: 'سلام', url: location.href }); log("اشتراک‌گذاری شد"); }
+  catch (e) { log("لغو شد"); }
+};
+
+// --- قطع همه ---
+function stopAll() {
+  camStream?.getTracks().forEach(t => t.stop());
+  micStream?.getTracks().forEach(t => t.stop());
+  if (rec && rec.state === 'recording') rec.stop();
+  camStream = micStream = null;
+  v.srcObject = null;
+}
+document.getElementById('stop').onclick = () => { stopAll(); log("همه قطع شد"); };
+</script>
+</body>
+</html>
